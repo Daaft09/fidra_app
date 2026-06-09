@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fidra_app/core/constants/colors.dart';
 import 'package:fidra_app/features/exercise/models/screens/create_screen.dart';
 import 'package:fidra_app/features/exercise/models/screens/leaderboard_screen.dart';
@@ -8,8 +9,66 @@ import 'package:fidra_app/widgets/custom_bottom_nav.dart';
 import 'package:fidra_app/features/exercise/models/screens/quests_screen.dart'; 
 import 'package:fidra_app/features/exercise/models/screens/profile_screen.dart';
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  int unlockedLevel = 1;
+  List<String> activeDays = []; 
+  // 🌟 NOUVEAU : La variable pour ton encrier !
+  int currentStreak = 0; 
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProgress(); 
+  }
+
+  Future<void> _loadProgress() async {
+    final prefs = await SharedPreferences.getInstance();
+    List<String> savedDays = prefs.getStringList('activeDays') ?? [];
+    
+    int calcCurrentStreak = 0;
+
+    // 🌟 NOUVEAU : LE MOTEUR DE SÉRIE ACTUELLE
+    if (savedDays.isNotEmpty) {
+      // 1. On transforme les textes en dates et on les trie de la plus RÉCENTE à la plus ANCIENNE
+      List<DateTime> dates = savedDays.map((d) => DateTime.parse(d)).toList();
+      dates.sort((a, b) => b.compareTo(a)); 
+
+      DateTime now = DateTime.now();
+      DateTime today = DateTime(now.year, now.month, now.day);
+      DateTime yesterday = today.subtract(const Duration(days: 1));
+
+      // 2. On regarde la dernière fois que tu as joué
+      DateTime lastPlayed = dates.first;
+
+      // 3. Ta série est toujours "en vie" uniquement si tu as joué AUJOURD'HUI ou HIER
+      if (lastPlayed.isAtSameMomentAs(today) || lastPlayed.isAtSameMomentAs(yesterday)) {
+        calcCurrentStreak = 1;
+        for (int i = 0; i < dates.length - 1; i++) {
+          int diff = dates[i].difference(dates[i + 1]).inDays;
+          if (diff == 1) {
+            calcCurrentStreak++; // C'était le jour d'avant, la série continue !
+          } else if (diff == 0) {
+            continue; // (Sécurité si une date est en double)
+          } else {
+            break; // Il y a eu un trou de plus d'un jour, la série s'arrête là !
+          }
+        }
+      }
+    }
+
+    setState(() {
+      unlockedLevel = prefs.getInt('unlockedLevel') ?? 1;
+      activeDays = savedDays; 
+      currentStreak = calcCurrentStreak; // 👈 On met à jour l'écran avec le vrai chiffre !
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -19,7 +78,7 @@ class HomeScreen extends StatelessWidget {
         child: Column(
           children: [
             _buildTopBar(context), 
-            _buildDailyGoal(),
+            _buildDailyGoal(), 
             Expanded(
               child: _buildRoadmap(context), 
             ),
@@ -36,39 +95,45 @@ class HomeScreen extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              Navigator.of(context).pushReplacement(
-                MaterialPageRoute(builder: (context) => const ProfileScreen()),
-              );
-            },
-            child: Padding(
-              padding: const EdgeInsets.only(right: 16.0, top: 8.0, bottom: 8.0),
-              child: Row(
-                children: [
-                  const CircleAvatar(
-                    radius: 24,
-                    backgroundColor: Colors.transparent, 
-                    backgroundImage: AssetImage('assets/images/tiana.jpg'), 
-                  ),
-                  const SizedBox(width: 12),
-                  const Text(
-                    "Tiana",
-                    style: TextStyle(color: AppColors.textWhite, fontSize: 20, fontWeight: FontWeight.bold),
-                  ),
-                ],
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                Navigator.of(context).pushReplacement(
+                  MaterialPageRoute(builder: (context) => const ProfileScreen()),
+                );
+              },
+              child: Padding(
+                padding: const EdgeInsets.only(right: 16.0, top: 8.0, bottom: 8.0),
+                child: Row(
+                  children: [
+                    const CircleAvatar(
+                      radius: 24,
+                      backgroundColor: Colors.transparent, 
+                      backgroundImage: AssetImage('assets/images/tiana.jpg'), 
+                    ),
+                    const SizedBox(width: 12),
+                    const Flexible( 
+                      child: Text(
+                        "Tiana",
+                        style: TextStyle(color: AppColors.textWhite, fontSize: 20, fontWeight: FontWeight.bold),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
           
           Row(
             children: [
-              Image.asset('assets/images/potion.png', width: 28, height: 28),
+              Image.asset('assets/images/encrier.png', width: 28, height: 28),
               const SizedBox(width: 8),
-              const Text(
-                "77",
-                style: TextStyle(color: AppColors.textWhite, fontSize: 20, fontWeight: FontWeight.bold),
+              // 🌟 NOUVEAU : On affiche ta série actuelle à la place du 77 !
+              Text(
+                "$currentStreak", 
+                style: const TextStyle(color: AppColors.textWhite, fontSize: 20, fontWeight: FontWeight.bold),
               ),
             ],
           )
@@ -78,8 +143,18 @@ class HomeScreen extends StatelessWidget {
   }
 
   Widget _buildDailyGoal() {
-    final days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    final statuses = [false, true, true, true, false, false, true];
+    final daysLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    
+    DateTime now = DateTime.now();
+    DateTime monday = now.subtract(Duration(days: now.weekday - 1));
+
+    List<bool> statuses = [];
+    
+    for (int i = 0; i < 7; i++) {
+      DateTime currentDay = monday.add(Duration(days: i));
+      String dayStr = "${currentDay.year}-${currentDay.month.toString().padLeft(2, '0')}-${currentDay.day.toString().padLeft(2, '0')}";
+      statuses.add(activeDays.contains(dayStr));
+    }
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 20.0),
@@ -96,18 +171,22 @@ class HomeScreen extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: List.generate(7, (index) {
+              
+              bool isToday = (index == now.weekday - 1); 
+
               return Column(
                 children: [
-                  Text(days[index], style: const TextStyle(color: AppColors.backgroundPurple, fontSize: 12, fontWeight: FontWeight.bold)),
+                  Text(daysLabels[index], style: const TextStyle(color: AppColors.backgroundPurple, fontSize: 12, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
                   Container(
                     width: 30, height: 45,
                     decoration: BoxDecoration(
                       color: statuses[index] ? AppColors.accentYellow : Colors.red.shade800,
                       borderRadius: BorderRadius.circular(15),
+                      border: isToday ? Border.all(color: Colors.white70, width: 2) : null,
                     ),
                     child: Align(
-                      alignment: statuses[index] ? Alignment.bottomCenter : Alignment.topCenter,
+                      alignment: statuses[index] ? Alignment.topCenter : Alignment.bottomCenter,
                       child: Container(
                         margin: const EdgeInsets.all(4),
                         width: 22, height: 22,
@@ -126,35 +205,30 @@ class HomeScreen extends StatelessWidget {
 
   Widget _buildRoadmap(BuildContext context) { 
     final List<List<int>> fidraMatrix = [
-      // --- Lettre F ---
-      [1, 1, 1, 101], // 👈 Leçon 1 (Ton cercle rouge Haut-Droite)
+      [1, 1, 1, 101], 
       [1, 0, 0, 0],
-      [1, 102, 104, 0], // 👈 Leçon 2 (Ton cercle rouge Milieu) + Leçon 4 (Cadenas)
+      [1, 102, 104, 0], 
       [1, 0, 0, 0],
-      [103, 0, 0, 0], // 👈 Leçon 3 (Ton cercle rouge Bas)
+      [103, 0, 0, 0], 
       [0, 0, 0, 0],
-      // --- Lettre I ---
-      [0, 105, 1, 0], // 👈 Leçon 5 (Cadenas)
+      [0, 105, 1, 0], 
       [0, 1, 1, 0], 
       [0, 1, 1, 0],
       [0, 1, 1, 0],
-      [0, 106, 1, 0], // 👈 Leçon 6 (Cadenas)
+      [0, 106, 1, 0], 
       [0, 0, 0, 0],
-      // --- Lettre D ---
       [1, 1, 1, 0],
       [1, 0, 0, 1],
       [1, 0, 0, 1], 
       [1, 0, 0, 1],
       [1, 1, 1, 0],
       [0, 0, 0, 0],
-      // --- Lettre R ---
       [1, 1, 1, 0],
       [1, 0, 0, 1],
       [1, 1, 1, 0], 
       [1, 0, 1, 0],
       [1, 0, 0, 1],
       [0, 0, 0, 0],
-      // --- Lettre A ---
       [0, 1, 1, 0], 
       [1, 0, 0, 1],
       [1, 1, 1, 1],
@@ -164,10 +238,9 @@ class HomeScreen extends StatelessWidget {
 
     return ListView.builder(
       padding: const EdgeInsets.symmetric(vertical: 40),
-      reverse: true, // Attention : avec "reverse: true", tu démarres le scroll au bas du "A"
       itemCount: fidraMatrix.length,
       itemBuilder: (context, index) {
-        final row = fidraMatrix[fidraMatrix.length - 1 - index];
+        final row = fidraMatrix[index];
 
         return Padding(
           padding: const EdgeInsets.only(bottom: 8.0), 
@@ -175,32 +248,31 @@ class HomeScreen extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center, 
             children: row.map((cell) {
               
-              if (cell == 0) {
-                return const SizedBox(width: 60, height: 50); 
-              }
+              if (cell == 0) return const SizedBox(width: 60, height: 50); 
 
-              // Est-ce une étoile/niveau ? (Tous les nombres >= 100)
               bool isLevel = cell >= 100;
               int levelNumber = isLevel ? cell - 100 : 0;
+              
+              bool isUnlocked = levelNumber <= unlockedLevel;
 
               return GestureDetector(
-                onTap: () {
-                  // Si c'est un niveau valide (1, 2 ou 3), on lance la leçon correspondante !
-                  if (levelNumber == 1) {
-                    Navigator.of(context).push(MaterialPageRoute(builder: (context) => ExerciseScreen(lessonTasks: lesson1Tasks)));
-                  } else if (levelNumber == 2) {
-                    Navigator.of(context).push(MaterialPageRoute(builder: (context) => ExerciseScreen(lessonTasks: lesson2Tasks)));
-                  } else if (levelNumber == 3) {
-                    Navigator.of(context).push(MaterialPageRoute(builder: (context) => ExerciseScreen(lessonTasks: lesson3Tasks)));
-                  } else if (levelNumber > 3) {
-                    // Si on clique sur 4, 5 ou 6 (cadenas), on affiche un petit message
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text("Cette leçon arrive bientôt !", style: TextStyle(fontWeight: FontWeight.bold)),
-                        backgroundColor: AppColors.tealBlue,
-                        duration: Duration(seconds: 2),
-                      ),
+                onTap: () async { 
+                  if (isUnlocked && levelNumber <= 3) {
+                    
+                    List<ExerciseTask> tasksToLoad = levelNumber == 1 ? lesson1Tasks : (levelNumber == 2 ? lesson2Tasks : lesson3Tasks);
+                    
+                    final result = await Navigator.of(context).push(
+                      MaterialPageRoute(builder: (context) => ExerciseScreen(lessonTasks: tasksToLoad, lessonId: levelNumber))
                     );
+
+                    if (result == true) {
+                      _loadProgress();
+                    }
+
+                  } else if (!isUnlocked && levelNumber <= 3) {
+                     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Termine la leçon précédente d'abord !"), backgroundColor: AppColors.tealBlue, duration: Duration(seconds: 2)));
+                  } else if (levelNumber > 3) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Cette leçon arrive bientôt !"), backgroundColor: AppColors.tealBlue, duration: Duration(seconds: 2)));
                   }
                 },
                 child: Container(
@@ -208,15 +280,13 @@ class HomeScreen extends StatelessWidget {
                   width: 50,
                   height: 50,
                   decoration: BoxDecoration(
-                    color: isLevel && levelNumber > 3 ? Colors.grey : AppColors.accentYellow, // Les niveaux verrouillés sont gris
+                    color: (isLevel && isUnlocked && levelNumber <= 3) ? AppColors.accentYellow : Colors.grey, 
                     borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(color: Colors.black.withOpacity(0.2), offset: const Offset(0, 4), blurRadius: 4)
-                    ],
+                    boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), offset: const Offset(0, 4), blurRadius: 4)],
                   ),
                   child: isLevel
                       ? Icon(
-                          levelNumber <= 3 ? Icons.star : Icons.lock, // Étoile pour 1-2-3, Cadenas pour 4-5-6
+                          isUnlocked ? Icons.star : Icons.lock, 
                           color: AppColors.tealBlue, 
                           size: 30
                         )

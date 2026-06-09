@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart'; 
 import 'package:fidra_app/core/constants/colors.dart';
 
 import 'package:fidra_app/features/exercise/models/exercise_model.dart';
 import 'package:fidra_app/features/exercise/models/screens/widgets/drawing_canvas.dart';
 
 class ExerciseScreen extends StatefulWidget {
-  // 🌟 C'EST ICI QUE TOUT SE JOUE : On accepte la leçon envoyée par l'accueil !
-  final List<ExerciseTask> lessonTasks; 
+  final List<ExerciseTask>? lessonTasks; 
+  final int? lessonId; 
 
-  const ExerciseScreen({super.key, required this.lessonTasks});
+  const ExerciseScreen({super.key, this.lessonTasks, this.lessonId});
 
   @override
   State<ExerciseScreen> createState() => _ExerciseScreenState();
@@ -16,12 +17,17 @@ class ExerciseScreen extends StatefulWidget {
 
 class _ExerciseScreenState extends State<ExerciseScreen> {
   late List<ExerciseTask> activeLesson; 
+  late DateTime _lessonStartTime;
+  
+  // 🌟 NOUVEAU : Variables pour calculer la précision du tracé !
+  double totalDistanceDeviation = 0;
+  int distanceSamples = 0;
 
   @override
   void initState() {
     super.initState();
-    // 🌟 On charge la leçon reçue dans notre moteur
-    activeLesson = widget.lessonTasks; 
+    activeLesson = widget.lessonTasks ?? lesson1Tasks; 
+    _lessonStartTime = DateTime.now(); 
   }
 
   int currentTaskIndex = 0; 
@@ -39,12 +45,12 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
 
   bool get isTaskFinished {
     if (activeLesson[currentTaskIndex].isQCM) {
-      return selectedQcmIndex != null && selectedQcmIndex == activeLesson[currentTaskIndex].correctOptionIndex;
+      return selectedQcmIndex != null; 
     }
     return completedStrokes.length == activeLesson[currentTaskIndex].strokes.length;
   }
 
-  void _nextExercise() {
+  void _nextExercise() async {
     if (currentTaskIndex < activeLesson.length - 1) {
       setState(() {
         currentTaskIndex++;
@@ -54,17 +60,122 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
         isDrawing = false;
         currentSegmentIndex = 0; 
         segmentProgress = 0.0;
-        
         selectedQcmIndex = null;
         hasAnsweredQcm = false;
       });
     } else {
-      // 🌟 FIN DE LA LEÇON : On retourne à l'écran d'accueil avec un pop()
-      Navigator.of(context).pop();
+      // ==========================================
+      // 🌟 FIN DE LA LEÇON : CALCULS ET SAUVEGARDE
+      // ==========================================
+      final prefs = await SharedPreferences.getInstance();
+      
+      int currentUnlocked = prefs.getInt('unlockedLevel') ?? 1;
+      int currentId = widget.lessonId ?? 1; 
+
+      if (currentId >= currentUnlocked) {
+        await prefs.setInt('unlockedLevel', currentId + 1);
+      }
+
+      DateTime now = DateTime.now();
+      String todayStr = "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}";
+      
+      List<String> activeDays = prefs.getStringList('activeDays') ?? [];
+      if (!activeDays.contains(todayStr)) {
+        activeDays.add(todayStr);
+        await prefs.setStringList('activeDays', activeDays);
+      }
+
+      // --- CALCUL DE LA PRÉCISION ---
+      double avgDist = distanceSamples > 0 ? totalDistanceDeviation / distanceSamples : 0;
+      // On convertit la distance d'erreur en pourcentage (100% = parfait, baisse si on déborde)
+      int accuracyScore = (100 - (avgDist * 1.5)).clamp(10, 100).toInt();
+      
+      int minutesSpent = DateTime.now().difference(_lessonStartTime).inMinutes;
+      int minutesToAdd = minutesSpent > 0 ? minutesSpent : 1; 
+      
+      int xpEarned = 15; 
+      
+      int totalLinesDrawn = 0;
+      for (var task in activeLesson) {
+        if (!task.isQCM) totalLinesDrawn += task.strokes.length;
+      }
+      if (totalLinesDrawn == 0) totalLinesDrawn = 3;
+
+      // --- QUÊTES HEBDOMADAIRES ---
+      await prefs.setInt('quest_weeklyMins', (prefs.getInt('quest_weeklyMins') ?? 0) + minutesToAdd);
+      await prefs.setInt('quest_weeklyXp', (prefs.getInt('quest_weeklyXp') ?? 0) + xpEarned);
+      
+      // 🌟 CORRECTION 2 : On valide la "Section" uniquement si on finit le niveau 4 (Fin de la lettre F)
+      if (currentId == 4) {
+        await prefs.setInt('quest_weeklySections', (prefs.getInt('quest_weeklySections') ?? 0) + 1);
+      }
+      
+      // --- QUÊTES QUOTIDIENNES ---
+      // 🌟 NOUVEAU : Une leçon est considérée comme "Perfect" si la précision dépasse 90% !
+      if (accuracyScore >= 90) {
+        await prefs.setInt('quest_dailyPerfectLesson', (prefs.getInt('quest_dailyPerfectLesson') ?? 0) + 1);
+      }
+      await prefs.setInt('quest_dailyLines', (prefs.getInt('quest_dailyLines') ?? 0) + totalLinesDrawn);
+      await prefs.setInt('quest_dailyMins', (prefs.getInt('quest_dailyMins') ?? 0) + minutesToAdd);
+
+      // 🌟 NOUVEAU : LA POPUP DE RÉSULTAT !
+      if (mounted) {
+        showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (BuildContext dialogContext) {
+            return Dialog(
+              backgroundColor: AppColors.tealBlue,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              child: Padding(
+                padding: const EdgeInsets.all(30.0),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text("Lesson Complete!", style: TextStyle(color: AppColors.backgroundPurple, fontSize: 24, fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 30),
+                    
+                    // Affichage du pourcentage
+                    Text("$accuracyScore%", style: const TextStyle(color: AppColors.accentYellow, fontSize: 48, fontWeight: FontWeight.bold)),
+                    const Text("Accuracy", style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                    
+                    const SizedBox(height: 20),
+                    
+                    // Affichage de l'XP
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.star_rounded, color: AppColors.accentYellow, size: 30),
+                        const SizedBox(width: 8),
+                        Text("+$xpEarned XP", style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
+                      ],
+                    ),
+
+                    const SizedBox(height: 40),
+                    SizedBox(
+                      width: double.infinity, 
+                      height: 50, 
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(backgroundColor: AppColors.backgroundPurple, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15))), 
+                        onPressed: () {
+                          Navigator.of(dialogContext).pop(); 
+                          Navigator.of(context).pop(true); 
+                        }, 
+                        child: const Text("Continue", style: TextStyle(color: AppColors.accentYellow, fontSize: 18, fontWeight: FontWeight.bold))
+                      )
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      }
     }
   }
 
   Future<void> _showQuitPopup() async {
+    // ... (Reste inchangé)
     return showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -84,7 +195,7 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
                 GestureDetector(
                   onTap: () { 
                     Navigator.of(dialogContext).pop(); 
-                    Navigator.of(context).pop(); // 🌟 QUITTE L'EXERCICE ET RETOURNE À L'ACCUEIL
+                    Navigator.of(context).pop(false); 
                   }, 
                   child: const Text("Leave", style: TextStyle(color: Color(0xFF9E2A2B), fontSize: 18, fontWeight: FontWeight.bold))
                 ),
@@ -121,14 +232,11 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
                 children: [
                   IconButton(icon: const Icon(Icons.close, color: Colors.grey, size: 36), onPressed: _showQuitPopup),
                   Expanded(child: Text(currentTask.title, textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey, fontSize: 18, fontWeight: FontWeight.bold))),
-                  Image.asset('assets/images/potion.png', width: 32, height: 32),
+                  Image.asset('assets/images/encrier.png', width: 32, height: 32),
                 ],
               ),
             ),
 
-            // ===============================================================
-            // LE MOTEUR HYBRIDE
-            // ===============================================================
             if (currentTask.isQCM)
               Expanded(
                 child: Column(
@@ -140,7 +248,7 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
                     Color bgColor = AppColors.tealBlue;
                     if (hasAnsweredQcm) {
                        if (isCorrect) {
-                         bgColor = const Color(0xFFB0B0B0); 
+                         bgColor = const Color(0xFF328D43); 
                        } else {
                          bgColor = const Color(0xFF9E2A2B); 
                        }
@@ -148,6 +256,7 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
 
                     return GestureDetector(
                       onTap: () {
+                        if (hasAnsweredQcm) return;
                         setState(() {
                           hasAnsweredQcm = true;
                           selectedQcmIndex = index;
@@ -231,6 +340,10 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
 
                         if (minDistance < 80) {
                           setState(() {
+                            // 🌟 NOUVEAU : On enregistre les déviations pour la note finale !
+                            totalDistanceDeviation += minDistance;
+                            distanceSamples++;
+
                             currentActiveStroke.add(finger);
                             if (bestT > segmentProgress) segmentProgress = bestT;
                             
@@ -259,6 +372,10 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
 
                         if (distanceToLine < 80 && t > segmentProgress - 0.05 && t <= 1.1) {
                           setState(() {
+                            // 🌟 NOUVEAU : On enregistre les déviations pour la note finale !
+                            totalDistanceDeviation += distanceToLine;
+                            distanceSamples++;
+
                             currentActiveStroke.add(finger);
                             if (t > segmentProgress) segmentProgress = t;
 
@@ -290,77 +407,34 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
                       child: Stack(
                         children: [
                           if (currentTask.preDrawnShape == PreDrawnShape.topHalfCircle)
-                            Positioned(
-                              left: 60, top: 150, 
-                              child: Container(width: 240, height: 120, decoration: const BoxDecoration(color: AppColors.accentYellow, borderRadius: BorderRadius.only(topLeft: Radius.circular(120), topRight: Radius.circular(120)))),
-                            ),
+                            Positioned(left: 60, top: 150, child: Container(width: 240, height: 120, decoration: const BoxDecoration(color: AppColors.accentYellow, borderRadius: BorderRadius.only(topLeft: Radius.circular(120), topRight: Radius.circular(120))))),
 
                           if (currentTask.preDrawnShape == PreDrawnShape.centerSquare)
-                            Positioned(
-                              left: 120, top: 240, 
-                              child: Container(width: 120, height: 120, decoration: BoxDecoration(color: AppColors.accentYellow, borderRadius: BorderRadius.circular(8))),
-                            ),
+                            Positioned(left: 120, top: 240, child: Container(width: 120, height: 120, decoration: BoxDecoration(color: AppColors.accentYellow, borderRadius: BorderRadius.circular(8)))),
 
                           if (currentTask.backgroundStrokes != null)
-                            CustomPaint(
-                              painter: UniversalDrawingPainter(completedStrokes: currentTask.backgroundStrokes!, currentActiveStroke: []),
-                              size: const Size(360, 550),
-                            ),
+                            CustomPaint(painter: UniversalDrawingPainter(completedStrokes: currentTask.backgroundStrokes!, currentActiveStroke: []), size: const Size(360, 550)),
 
-                          CustomPaint(
-                            painter: UniversalDrawingPainter(completedStrokes: completedStrokes, currentActiveStroke: currentActiveStroke),
-                            size: const Size(360, 550),
-                          ),
+                          CustomPaint(painter: UniversalDrawingPainter(completedStrokes: completedStrokes, currentActiveStroke: currentActiveStroke), size: const Size(360, 550)),
 
                           for (int strokeIdx = 0; strokeIdx < currentTask.strokes.length; strokeIdx++)
                             if (strokeIdx >= currentStrokeIndex) ...[
                               if (currentTask.strokes[strokeIdx].isCurve && currentTask.strokes[strokeIdx].targetPoints.length == 3 && currentTask.strokes[strokeIdx].obstacleDots == null)
-                                Positioned(
-                                  left: ((currentTask.strokes[strokeIdx].targetPoints.first.dx + currentTask.strokes[strokeIdx].targetPoints.last.dx) / 2) - 12,
-                                  top: ((currentTask.strokes[strokeIdx].targetPoints.first.dy + currentTask.strokes[strokeIdx].targetPoints.last.dy) / 2) - 20,
-                                  child: const Text("X", style: TextStyle(color: Colors.white38, fontSize: 32, fontWeight: FontWeight.bold)),
-                                ),
-                              
+                                Positioned(left: ((currentTask.strokes[strokeIdx].targetPoints.first.dx + currentTask.strokes[strokeIdx].targetPoints.last.dx) / 2) - 12, top: ((currentTask.strokes[strokeIdx].targetPoints.first.dy + currentTask.strokes[strokeIdx].targetPoints.last.dy) / 2) - 20, child: const Text("X", style: TextStyle(color: Colors.white38, fontSize: 32, fontWeight: FontWeight.bold))),
                               if (currentTask.strokes[strokeIdx].obstacleDots != null)
-                                for (var dot in currentTask.strokes[strokeIdx].obstacleDots!)
-                                  Positioned(
-                                    left: dot.dx - 17.5, top: dot.dy - 17.5,
-                                    child: Container(width: 35, height: 35, decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, border: Border.all(color: AppColors.backgroundPurple, width: 3))),
-                                  ),
-
+                                for (var dot in currentTask.strokes[strokeIdx].obstacleDots!) Positioned(left: dot.dx - 17.5, top: dot.dy - 17.5, child: Container(width: 35, height: 35, decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, border: Border.all(color: AppColors.backgroundPurple, width: 3)))),
                               if (currentTask.strokes[strokeIdx].obstacleDots == null && !currentTask.strokes[strokeIdx].isCurve)
-                                for (int i = 1; i < currentTask.strokes[strokeIdx].targetPoints.length - 1; i++)
-                                  Positioned(
-                                    left: currentTask.strokes[strokeIdx].targetPoints[i].dx - 17.5, 
-                                    top: currentTask.strokes[strokeIdx].targetPoints[i].dy - 17.5,
-                                    child: Container(width: 35, height: 35, decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, border: Border.all(color: AppColors.backgroundPurple, width: 3))),
-                                  ),
-                                  
-                              Builder(
-                                builder: (context) {
+                                for (int i = 1; i < currentTask.strokes[strokeIdx].targetPoints.length - 1; i++) Positioned(left: currentTask.strokes[strokeIdx].targetPoints[i].dx - 17.5, top: currentTask.strokes[strokeIdx].targetPoints[i].dy - 17.5, child: Container(width: 35, height: 35, decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, border: Border.all(color: AppColors.backgroundPurple, width: 3)))),
+                              Builder(builder: (context) {
                                   bool drawAsYellow = currentTask.hasFinalYellowCircle;
                                   double size = drawAsYellow ? 50 : 35;
-                                  Color dotColor = drawAsYellow ? AppColors.accentYellow : Colors.white;
-                                  Border? border = drawAsYellow ? null : Border.all(color: AppColors.backgroundPurple, width: 3);
-
-                                  return Positioned(
-                                    left: currentTask.strokes[strokeIdx].targetPoints.last.dx - (size / 2), 
-                                    top: currentTask.strokes[strokeIdx].targetPoints.last.dy - (size / 2),
-                                    child: Container(width: size, height: size, decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle, border: border)),
-                                  );
-                                }
-                              ),
+                                  return Positioned(left: currentTask.strokes[strokeIdx].targetPoints.last.dx - (size / 2), top: currentTask.strokes[strokeIdx].targetPoints.last.dy - (size / 2), child: Container(width: size, height: size, decoration: BoxDecoration(color: drawAsYellow ? AppColors.accentYellow : Colors.white, shape: BoxShape.circle, border: drawAsYellow ? null : Border.all(color: AppColors.backgroundPurple, width: 3))));
+                              }),
                             ],
 
-                          for (int i = 0; i < completedStrokes.length; i++)
-                            Positioned(left: completedStrokes[i].last.dx - 35, top: completedStrokes[i].last.dy - 35, child: _buildArrow(currentTask.strokes[i].arrowIcon)),
+                          for (int i = 0; i < completedStrokes.length; i++) Positioned(left: completedStrokes[i].last.dx - 35, top: completedStrokes[i].last.dy - 35, child: _buildArrow(currentTask.strokes[i].arrowIcon)),
 
-                          if (currentStrokeIndex < currentTask.strokes.length)
-                            Positioned(
-                              left: (currentActiveStroke.isNotEmpty ? currentActiveStroke.last.dx : currentTask.strokes[currentStrokeIndex].targetPoints.first.dx) - 35,
-                              top: (currentActiveStroke.isNotEmpty ? currentActiveStroke.last.dy : currentTask.strokes[currentStrokeIndex].targetPoints.first.dy) - 35,
-                              child: _buildArrow(currentTask.strokes[currentStrokeIndex].arrowIcon),
-                            ),
+                          if (currentStrokeIndex < currentTask.strokes.length) Positioned(left: (currentActiveStroke.isNotEmpty ? currentActiveStroke.last.dx : currentTask.strokes[currentStrokeIndex].targetPoints.first.dx) - 35, top: (currentActiveStroke.isNotEmpty ? currentActiveStroke.last.dy : currentTask.strokes[currentStrokeIndex].targetPoints.first.dy) - 35, child: _buildArrow(currentTask.strokes[currentStrokeIndex].arrowIcon)),
                         ],
                       ),
                     ),
@@ -368,6 +442,7 @@ class _ExerciseScreenState extends State<ExerciseScreen> {
                 ),
               ),
 
+            // --- BOUTON CONTINUE ---
             if (isTaskFinished)
               Container(
                 width: double.infinity, padding: const EdgeInsets.all(30),

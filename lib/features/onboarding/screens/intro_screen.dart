@@ -36,7 +36,7 @@ class _IntroScreenState extends State<IntroScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Image.asset(
-                    'assets/images/fidra.png',
+                    'assets/images/mascotte_idle.webp',
                     width: 120, // J'ai légèrement grossi l'image pour coller à ton wireframe !
                     height: 140,
                     fit: BoxFit.contain,

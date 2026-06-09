@@ -1,9 +1,67 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart'; // 🌟 NOUVEAU : Pour lire la mémoire
 import 'package:fidra_app/core/constants/colors.dart';
-import 'package:fidra_app/widgets/custom_bottom_nav.dart'; // 👈 Import de la nouvelle barre de navigation
+import 'package:fidra_app/widgets/custom_bottom_nav.dart';
 
-class ProfileScreen extends StatelessWidget {
+class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
+
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  // --- VARIABLES POUR STOCKER LES VRAIES STATISTIQUES ---
+  int longestStreak = 0;
+  int currentLevel = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStats(); // 🌟 On calcule les stats à l'ouverture de l'écran
+  }
+
+  Future<void> _loadStats() async {
+    final prefs = await SharedPreferences.getInstance();
+    
+    // 1. On récupère le niveau actuel (1 par défaut)
+    int level = prefs.getInt('unlockedLevel') ?? 1;
+
+    // 2. On récupère toutes les dates où tu as joué
+    List<String> activeDays = prefs.getStringList('activeDays') ?? [];
+    
+    int calcLongestStreak = 0;
+
+    // 3. LE MOTEUR DE CALCUL DE STREAK (La magie opère ici)
+    if (activeDays.isNotEmpty) {
+      // On transforme les textes ("2026-06-09") en vraies dates et on les trie
+      List<DateTime> dates = activeDays.map((d) => DateTime.parse(d)).toList();
+      dates.sort();
+
+      calcLongestStreak = 1;
+      int currentRun = 1;
+
+      for (int i = 1; i < dates.length; i++) {
+        // On regarde l'écart en jours entre deux dates enregistrées
+        int diff = dates[i].difference(dates[i - 1]).inDays;
+        
+        if (diff == 1) {
+          // Si c'est le lendemain exact, on augmente la série !
+          currentRun++;
+          if (currentRun > calcLongestStreak) calcLongestStreak = currentRun;
+        } else if (diff > 1) {
+          // Si on a raté plus d'un jour, la série retombe à 1
+          currentRun = 1; 
+        }
+      }
+    }
+
+    // 4. On met à jour l'écran avec les vrais chiffres !
+    setState(() {
+      longestStreak = calcLongestStreak;
+      currentLevel = level;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -14,42 +72,30 @@ class ProfileScreen extends StatelessWidget {
           children: [
             const SizedBox(height: 20),
             
-            // 1. LE TITRE PRINCIPAL
             const Text(
               "My book",
-              style: TextStyle(
-                color: AppColors.textWhite,
-                fontSize: 36,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(color: AppColors.textWhite, fontSize: 36, fontWeight: FontWeight.bold),
             ),
             
             const SizedBox(height: 30),
 
-            // 2. L'AVATAR ET LE NOM
             Column(
               children: [
-                // 👈 L'image de Tiana remplace l'ancien Container avec l'icône !
                 const CircleAvatar(
-                  radius: 40, // Plus grand que sur l'accueil (40 au lieu de 24)
+                  radius: 40, 
                   backgroundColor: Colors.transparent,
                   backgroundImage: AssetImage('assets/images/tiana.jpg'), 
                 ),
                 const SizedBox(height: 12),
                 const Text(
                   "Tiana",
-                  style: TextStyle(
-                    color: AppColors.textWhite,
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: TextStyle(color: AppColors.textWhite, fontSize: 20, fontWeight: FontWeight.bold),
                 ),
               ],
             ),
 
             const SizedBox(height: 40),
 
-            // 3. LA GRILLE DES STATISTIQUES (2x2)
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24.0),
@@ -59,35 +105,35 @@ class ProfileScreen extends StatelessWidget {
                   mainAxisSpacing: 16,
                   childAspectRatio: 0.9,
                   children: [
-                    // Carte 1 : Longest Streak (Avec la potion)
+                    // 🌟 CARTE 1 : LONGEST STREAK (Maintenant 100% Dynamique !)
                     _buildStatCard(
                       title: "Your longest streak",
                       content: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          // 👈 L'image de la potion !
-                          Image.asset('assets/images/potion.png', width: 28, height: 28),
+                          Image.asset('assets/images/encrier.png', width: 28, height: 28),
                           const SizedBox(width: 8),
-                          const Text("109 days", style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
+                          // 👈 On affiche la variable longestStreak !
+                          Text("$longestStreak days", style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
                         ],
                       ),
                     ),
 
-                    // Carte 2 : Current Chapter
+                    // 🌟 CARTE 2 : CURRENT CHAPTER
                     _buildStatCard(
                       title: "Your current chapter",
-                      content: const Center(
-                        child: Text("Perspective", style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
+                      content: Center(
+                        // 👈 Petit bonus logique : on change le nom du chapitre selon ton niveau !
+                        child: Text(currentLevel <= 6 ? "The Basics" : "Perspective", style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
                       ),
                     ),
 
-                    // Carte 3 : Current Rank (Avec la couronne/rang)
+                    // CARTE 3 : CURRENT RANK (Reste statique pour l'instant)
                     _buildStatCard(
                       title: "Your current rank",
                       content: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          // 👈 L'image du rang/couronne !
                           Image.asset('assets/images/master.png', width: 28, height: 28),
                           const SizedBox(width: 8),
                           const Text("Master", style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
@@ -95,35 +141,31 @@ class ProfileScreen extends StatelessWidget {
                       ),
                     ),
 
-                    // Carte 4 : Current Level
+                    // 🌟 CARTE 4 : CURRENT LEVEL (Maintenant Dynamique !)
                     _buildStatCard(
                       title: "Your current level",
                       content: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Text("89", style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
+                          // 👈 On affiche ton vrai niveau !
+                          Text("$currentLevel", style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
                           const SizedBox(height: 8),
-                          // La petite barre de progression personnalisée
                           Container(
                             width: 120,
                             height: 24,
-                            decoration: BoxDecoration(
-                              color: Colors.black, // Fond noir de la barre
-                              borderRadius: BorderRadius.circular(12),
-                            ),
+                            decoration: BoxDecoration(color: Colors.black, borderRadius: BorderRadius.circular(12)),
                             child: Stack(
                               children: [
                                 Container(
-                                  width: 105, 
-                                  decoration: BoxDecoration(
-                                    color: AppColors.accentYellow,
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
+                                  // 👈 La barre de progression grandit selon ton niveau
+                                  width: (currentLevel * 20.0).clamp(10.0, 120.0), 
+                                  decoration: BoxDecoration(color: AppColors.accentYellow, borderRadius: BorderRadius.circular(12)),
                                 ),
-                                const Center(
+                                Center(
                                   child: Text(
-                                    "1357/1479", 
-                                    style: TextStyle(color: AppColors.backgroundPurple, fontSize: 10, fontWeight: FontWeight.bold)
+                                    // 👈 On calcule les points (150 pts par niveau)
+                                    "${currentLevel * 150} pts", 
+                                    style: const TextStyle(color: AppColors.backgroundPurple, fontSize: 10, fontWeight: FontWeight.bold)
                                   ),
                                 ),
                               ],
@@ -137,7 +179,6 @@ class ProfileScreen extends StatelessWidget {
               ),
             ),
 
-            // 4. LA BARRE DE NAVIGATION (Aucun index actif car on n'est pas sur les onglets principaux)
             const CustomBottomNav(currentIndex: -1),
           ],
         ),
@@ -145,26 +186,14 @@ class ProfileScreen extends StatelessWidget {
     );
   }
 
-  // --- SOUS-COMPOSANT : CARTE DE STATISTIQUE ---
   Widget _buildStatCard({required String title, required Widget content}) {
     return Container(
       padding: const EdgeInsets.all(12.0),
-      decoration: BoxDecoration(
-        color: AppColors.tealBlue,
-        borderRadius: BorderRadius.circular(16),
-      ),
+      decoration: BoxDecoration(color: AppColors.tealBlue, borderRadius: BorderRadius.circular(16)),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly, 
         children: [
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: AppColors.backgroundPurple,
-              fontSize: 14,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
+          Text(title, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.backgroundPurple, fontSize: 14, fontWeight: FontWeight.bold)),
           content,
         ],
       ),
