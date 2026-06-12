@@ -205,30 +205,36 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildRoadmap(BuildContext context) { 
     final List<List<int>> fidraMatrix = [
-      [1, 1, 1, 101], 
-      [1, 0, 0, 0],
-      [1, 102, 104, 0], 
-      [1, 0, 0, 0],
+      // --- Lettre F ---
+      [11, 11, 11, 101], 
+      [11, 0, 0, 0],
+      // 🌟 CORRECTION ICI : La barre du milieu est un chemin continu menant à l'étoile 2 à la fin !
+      [11, 11, 102, 0], 
+      [12, 0, 0, 0],
       [103, 0, 0, 0], 
       [0, 0, 0, 0],
+      // --- Lettre I ---
       [0, 105, 1, 0], 
       [0, 1, 1, 0], 
       [0, 1, 1, 0],
       [0, 1, 1, 0],
       [0, 106, 1, 0], 
       [0, 0, 0, 0],
+      // --- Lettre D ---
       [1, 1, 1, 0],
       [1, 0, 0, 1],
       [1, 0, 0, 1], 
       [1, 0, 0, 1],
       [1, 1, 1, 0],
       [0, 0, 0, 0],
+      // --- Lettre R ---
       [1, 1, 1, 0],
       [1, 0, 0, 1],
       [1, 1, 1, 0], 
       [1, 0, 1, 0],
       [1, 0, 0, 1],
       [0, 0, 0, 0],
+      // --- Lettre A ---
       [0, 1, 1, 0], 
       [1, 0, 0, 1],
       [1, 1, 1, 1],
@@ -252,26 +258,31 @@ class _HomeScreenState extends State<HomeScreen> {
 
               bool isLevel = cell >= 100;
               int levelNumber = isLevel ? cell - 100 : 0;
-              
-              bool isUnlocked = levelNumber <= unlockedLevel;
+              bool isUnlockedLevel = isLevel && levelNumber <= unlockedLevel;
+
+              bool isPath = cell > 0 && cell < 100;
+              bool isPathUnlocked = false;
+              if (isPath) {
+                if (cell == 1) {
+                  isPathUnlocked = false; 
+                } else {
+                  int targetLevel = cell - 9; 
+                  isPathUnlocked = unlockedLevel >= targetLevel; 
+                }
+              }
 
               return GestureDetector(
                 onTap: () async { 
-                  if (isUnlocked && levelNumber <= 3) {
-                    
+                  if (isLevel && isUnlockedLevel && levelNumber <= 3) {
                     List<ExerciseTask> tasksToLoad = levelNumber == 1 ? lesson1Tasks : (levelNumber == 2 ? lesson2Tasks : lesson3Tasks);
-                    
                     final result = await Navigator.of(context).push(
                       MaterialPageRoute(builder: (context) => ExerciseScreen(lessonTasks: tasksToLoad, lessonId: levelNumber))
                     );
+                    if (result == true) _loadProgress();
 
-                    if (result == true) {
-                      _loadProgress();
-                    }
-
-                  } else if (!isUnlocked && levelNumber <= 3) {
+                  } else if (isLevel && !isUnlockedLevel && levelNumber <= 3) {
                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Termine la leçon précédente d'abord !"), backgroundColor: AppColors.tealBlue, duration: Duration(seconds: 2)));
-                  } else if (levelNumber > 3) {
+                  } else if (isLevel && levelNumber > 3) {
                     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Cette leçon arrive bientôt !"), backgroundColor: AppColors.tealBlue, duration: Duration(seconds: 2)));
                   }
                 },
@@ -280,17 +291,19 @@ class _HomeScreenState extends State<HomeScreen> {
                   width: 50,
                   height: 50,
                   decoration: BoxDecoration(
-                    color: (isLevel && isUnlocked && levelNumber <= 3) ? AppColors.accentYellow : Colors.grey, 
+                    color: isLevel 
+                        ? (isUnlockedLevel && levelNumber <= 3 ? AppColors.accentYellow : Colors.grey)
+                        : (isPathUnlocked ? AppColors.accentYellow : Colors.grey), 
                     borderRadius: BorderRadius.circular(12),
                     boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), offset: const Offset(0, 4), blurRadius: 4)],
                   ),
                   child: isLevel
                       ? Icon(
-                          isUnlocked ? Icons.star : Icons.lock, 
+                          isUnlockedLevel ? Icons.star : Icons.lock, 
                           color: AppColors.tealBlue, 
                           size: 30
                         )
-                      : null, 
+                      : null,
                 ),
               );
             }).toList(),
